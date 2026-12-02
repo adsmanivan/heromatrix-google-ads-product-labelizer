@@ -71,22 +71,40 @@ function main() {
   }
   sheet.clear();
   const labelColumn = CONSTANTS.OUTPUT_SHEET.LABEL_COLUMN || 'custom_label_0';
+  const includeProductName = Boolean(CONSTANTS.OUTPUT_SHEET.INCLUDE_PRODUCT_NAME);
 
-  const headers = [
-    'id',
-    labelColumn,
-    '_price',
-    '_margin',
-    '_sales',
-    '_cost',
-    '_conv_value',
-    '_cpa',
-    '_roas',
-    '_cpa/margin',
-    '_cost/margin',
-    '_clicks',
-    '_impressions'
-  ];
+  const headers = includeProductName
+    ? [
+        'id',
+        '_product',
+        labelColumn,
+        '_price',
+        '_margin',
+        '_sales',
+        '_cost',
+        '_conv_value',
+        '_cpa',
+        '_roas',
+        '_cpa/margin',
+        '_cost/margin',
+        '_clicks',
+        '_impressions'
+      ]
+    : [
+        'id',
+        labelColumn,
+        '_price',
+        '_margin',
+        '_sales',
+        '_cost',
+        '_conv_value',
+        '_cpa',
+        '_roas',
+        '_cpa/margin',
+        '_cost/margin',
+        '_clicks',
+        '_impressions'
+      ];
 
   sheet.appendRow(headers);
   sheet.getRange(1, 1, 1, headers.length).setFontWeight('bold');
@@ -103,6 +121,8 @@ function main() {
   // 3. Query Base Performance via GAQL
   const products = [];
   const formatProductId = createProductIdFormatter(logs);
+  const feedFilter = resolveFeedFilter(logs);
+  const discoveredFeedLabels = new Set();
   const rawConvActionId = CONSTANTS.CONVERSION_ACTION_ID;
   const convActionId = rawConvActionId ? String(rawConvActionId).trim() : '';
   const hasSpecificConvAction = Boolean(convActionId && convActionId !== 'REPLACE_WITH_YOUR_CONVERSION_ID');
@@ -159,14 +179,15 @@ function main() {
     logs.push([new Date(), 'INFO', infoMsg]);
 
     // Query 1: Base performance (clicks, impressions, cost) across all products
+    const productTitleSelect = includeProductName ? ',\n        segments.product_title' : '';
     const baseQuery = `
       SELECT
-        segments.product_item_id,
+        segments.product_item_id${productTitleSelect}${feedFilter.perfSelect},
         metrics.clicks,
         metrics.impressions,
         metrics.cost_micros
       FROM shopping_performance_view
-      WHERE segments.date BETWEEN '${startDate}' AND '${endDate}'
+      WHERE segments.date BETWEEN '${startDate}' AND '${endDate}'${feedFilter.perfWhere}
     `;
     const baseReport = AdsApp.search(baseQuery);
     const productMap = new Map();
@@ -174,7 +195,11 @@ function main() {
     while (baseReport.hasNext()) {
       const row = baseReport.next();
       if (!row.segments || !row.segments.productItemId) continue;
+      if (row.segments.productFeedLabel) {
+        discoveredFeedLabels.add(String(row.segments.productFeedLabel));
+      }
       const id = formatProductId(row.segments.productItemId);
+      const productName = includeProductName && row.segments.productTitle ? String(row.segments.productTitle) : '';
       const metrics = row.metrics || {};
       const cost = Number(metrics.costMicros || 0) / 1000000;
       const clicks = Number(metrics.clicks || 0);
@@ -185,9 +210,13 @@ function main() {
         existing.cost += cost;
         existing.clicks += clicks;
         existing.impressions += impressions;
+        if (productName && !existing.productName) {
+          existing.productName = productName;
+        }
       } else {
         productMap.set(id, {
           id: id,
+          productName: productName,
           sales: 0,
           cost: cost,
           cpa: 0,
@@ -203,14 +232,14 @@ function main() {
     const convQuery = `
       SELECT
         segments.product_item_id,
-        segments.conversion_action,
+        segments.conversion_action${feedFilter.perfSelect},
         metrics.conversions,
         metrics.conversions_value,
         metrics.all_conversions,
         metrics.all_conversions_value
       FROM shopping_performance_view
       WHERE segments.date BETWEEN '${startDate}' AND '${endDate}'
-        AND segments.conversion_action = '${convResourceName}'
+        AND segments.conversion_action = '${convResourceName}'${feedFilter.perfWhere}
     `;
     let convMatchCount = 0;
     let totalConvsSum = 0;
@@ -240,6 +269,7 @@ function main() {
         } else {
           productMap.set(id, {
             id: id,
+            productName: '',
             sales: sales,
             cost: 0,
             cpa: 0,
@@ -270,16 +300,17 @@ function main() {
     });
   } else {
     // Fallback: Query all conversions at default account level
+    const productTitleSelect = includeProductName ? ',\n        segments.product_title' : '';
     const baseQuery = `
       SELECT
-        segments.product_item_id,
+        segments.product_item_id${productTitleSelect}${feedFilter.perfSelect},
         metrics.conversions,
         metrics.clicks,
         metrics.impressions,
         metrics.cost_micros,
         metrics.conversions_value
       FROM shopping_performance_view
-      WHERE segments.date BETWEEN '${startDate}' AND '${endDate}'
+      WHERE segments.date BETWEEN '${startDate}' AND '${endDate}'${feedFilter.perfWhere}
     `;
     const baseReport = AdsApp.search(baseQuery);
     const productMap = new Map();
@@ -287,7 +318,11 @@ function main() {
     while (baseReport.hasNext()) {
       const row = baseReport.next();
       if (!row.segments || !row.segments.productItemId) continue;
+      if (row.segments.productFeedLabel) {
+        discoveredFeedLabels.add(String(row.segments.productFeedLabel));
+      }
       const id = formatProductId(row.segments.productItemId);
+      const productName = includeProductName && row.segments.productTitle ? String(row.segments.productTitle) : '';
       const metrics = row.metrics || {};
       const cost = Number(metrics.costMicros || 0) / 1000000;
       const sales = Number(metrics.conversions || 0);
@@ -302,9 +337,13 @@ function main() {
         existing.clicks += clicks;
         existing.impressions += impressions;
         existing.revenue = Math.round((existing.revenue + revenue) * 100) / 100;
+        if (productName && !existing.productName) {
+          existing.productName = productName;
+        }
       } else {
         productMap.set(id, {
           id: id,
+          productName: productName,
           sales: sales,
           cost: cost,
           cpa: 0,
@@ -363,7 +402,7 @@ function main() {
         SELECT
           shopping_product.item_id,
           shopping_product.price_micros
-        FROM shopping_product
+        FROM shopping_product${feedFilter.getProductWhere(discoveredFeedLabels)}
       `;
       const priceReport = AdsApp.search(priceQuery);
       const livePriceMap = new Map();
@@ -466,8 +505,11 @@ function main() {
 
   // 6. Format and Write Rows to Sheet
   const rowsToInsert = products.map(p => {
-    return [
-      p.id,
+    const row = [p.id];
+    if (includeProductName) {
+      row.push(p.productName || '');
+    }
+    row.push(
       p.label,
       p.price || '',
       p.margin,
@@ -480,7 +522,8 @@ function main() {
       p.costToMargin,
       p.clicks,
       p.impressions
-    ];
+    );
+    return row;
   });
 
   if (usesMargins) {
@@ -532,19 +575,20 @@ function main() {
       sheet.getRange(2 + i, 1, chunk.length, numCols).setValues(chunk);
     }
 
-    // Format numeric columns:
+    // Format numeric columns (shifted by 1 if _product column is included):
     // Cols 3-4 (price, margin): 0.00
     // Col 5 (sales): 0.000
     // Cols 6-8 (cost, conv_value, cpa): 0.00
     // Col 9 (roas): 0.000
     // Cols 10-11 (cpa/margin, cost/margin): 0.00
     // Cols 12-13 (clicks, impressions): 0
-    sheet.getRange(2, 3, rowsToInsert.length, 2).setNumberFormat('0.00');
-    sheet.getRange(2, 5, rowsToInsert.length, 1).setNumberFormat('0.000');
-    sheet.getRange(2, 6, rowsToInsert.length, 3).setNumberFormat('0.00');
-    sheet.getRange(2, 9, rowsToInsert.length, 1).setNumberFormat('0.000');
-    sheet.getRange(2, 10, rowsToInsert.length, 2).setNumberFormat('0.00');
-    sheet.getRange(2, 12, rowsToInsert.length, 2).setNumberFormat('0');
+    const colOffset = includeProductName ? 1 : 0;
+    sheet.getRange(2, 3 + colOffset, rowsToInsert.length, 2).setNumberFormat('0.00');
+    sheet.getRange(2, 5 + colOffset, rowsToInsert.length, 1).setNumberFormat('0.000');
+    sheet.getRange(2, 6 + colOffset, rowsToInsert.length, 3).setNumberFormat('0.00');
+    sheet.getRange(2, 9 + colOffset, rowsToInsert.length, 1).setNumberFormat('0.000');
+    sheet.getRange(2, 10 + colOffset, rowsToInsert.length, 2).setNumberFormat('0.00');
+    sheet.getRange(2, 12 + colOffset, rowsToInsert.length, 2).setNumberFormat('0');
 
     const msg = `Successfully exported ${rowsToInsert.length} products to ${tabName}.`;
     Logger.log(msg);
@@ -562,6 +606,116 @@ function main() {
   }
 
   writeLogsToSheet(logs);
+}
+
+/**
+ * Resolves optional single-feed filter clauses for shopping_performance_view and shopping_product GAQL queries.
+ */
+function resolveFeedFilter(logs) {
+  const cfg = (CONSTANTS && CONSTANTS.FEED_FILTER) ? CONSTANTS.FEED_FILTER : {};
+  const targetCountry = cfg.TARGET_COUNTRY ? String(cfg.TARGET_COUNTRY).trim().toUpperCase() : '';
+  const languageCode = cfg.LANGUAGE_CODE ? String(cfg.LANGUAGE_CODE).trim().toLowerCase() : '';
+  const feedLabel = cfg.FEED_LABEL ? String(cfg.FEED_LABEL).trim() : '';
+
+  const perfSelectFields = [];
+  const perfClauses = [];
+  const productClauses = [];
+  const activeParts = [];
+
+  const escapeGaql = (val) => val.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+
+  if (targetCountry) {
+    activeParts.push(`TARGET_COUNTRY="${targetCountry}"`);
+
+    try {
+      const geoQuery = `
+        SELECT geo_target_constant.resource_name
+        FROM geo_target_constant
+        WHERE geo_target_constant.country_code = '${escapeGaql(targetCountry)}'
+          AND geo_target_constant.target_type = 'Country'
+      `;
+      const geoReport = AdsApp.search(geoQuery);
+      if (geoReport.hasNext()) {
+        const geoRow = geoReport.next();
+        const geoResource = geoRow.geoTargetConstant && geoRow.geoTargetConstant.resourceName;
+        if (geoResource) {
+          perfSelectFields.push('segments.product_country');
+          perfClauses.push(`segments.product_country = '${escapeGaql(geoResource)}'`);
+        }
+      } else {
+        const warnMsg = `WARNING: Could not resolve geo_target_constant for TARGET_COUNTRY="${targetCountry}". Performance query will not be filtered by country.`;
+        Logger.log(warnMsg);
+        logs.push([new Date(), 'WARNING', warnMsg]);
+      }
+    } catch (e) {
+      const warnMsg = `WARNING: Failed to resolve geo_target_constant for TARGET_COUNTRY="${targetCountry}" (${e.message}). Performance query will not be filtered by country.`;
+      Logger.log(warnMsg);
+      logs.push([new Date(), 'WARNING', warnMsg]);
+    }
+
+    // shopping_product does not expose target_country; select product_feed_label from
+    // shopping_performance_view so we can filter shopping_product by the discovered feed label(s).
+    if (!feedLabel) {
+      perfSelectFields.push('segments.product_feed_label');
+    }
+  }
+
+  if (languageCode) {
+    activeParts.push(`LANGUAGE_CODE="${languageCode}"`);
+    productClauses.push(`shopping_product.language_code = '${escapeGaql(languageCode)}'`);
+
+    try {
+      const langQuery = `
+        SELECT language_constant.resource_name
+        FROM language_constant
+        WHERE language_constant.code = '${escapeGaql(languageCode)}'
+      `;
+      const langReport = AdsApp.search(langQuery);
+      if (langReport.hasNext()) {
+        const langRow = langReport.next();
+        const langResource = langRow.languageConstant && langRow.languageConstant.resourceName;
+        if (langResource) {
+          perfSelectFields.push('segments.product_language');
+          perfClauses.push(`segments.product_language = '${escapeGaql(langResource)}'`);
+        }
+      } else {
+        const warnMsg = `WARNING: Could not resolve language_constant for LANGUAGE_CODE="${languageCode}". Performance query will not be filtered by language.`;
+        Logger.log(warnMsg);
+        logs.push([new Date(), 'WARNING', warnMsg]);
+      }
+    } catch (e) {
+      const warnMsg = `WARNING: Failed to resolve language_constant for LANGUAGE_CODE="${languageCode}" (${e.message}). Performance query will not be filtered by language.`;
+      Logger.log(warnMsg);
+      logs.push([new Date(), 'WARNING', warnMsg]);
+    }
+  }
+
+  if (feedLabel) {
+    activeParts.push(`FEED_LABEL="${feedLabel}"`);
+    const escapedLabel = escapeGaql(feedLabel);
+    perfSelectFields.push('segments.product_feed_label');
+    perfClauses.push(`segments.product_feed_label = '${escapedLabel}'`);
+    productClauses.push(`shopping_product.feed_label = '${escapedLabel}'`);
+  }
+
+  if (activeParts.length > 0) {
+    const msg = `Applying feed filter: ${activeParts.join(', ')}`;
+    Logger.log(msg);
+    logs.push([new Date(), 'INFO', msg]);
+  }
+
+  return {
+    perfSelect: perfSelectFields.length > 0 ? `,\n        ${perfSelectFields.join(',\n        ')}` : '',
+    perfWhere: perfClauses.length > 0 ? `\n        AND ${perfClauses.join('\n        AND ')}` : '',
+    getProductWhere: (discoveredFeedLabels) => {
+      const clauses = productClauses.slice();
+      if (!feedLabel && discoveredFeedLabels && discoveredFeedLabels.size > 0) {
+        const quotedLabels = Array.from(discoveredFeedLabels).map(l => `'${escapeGaql(l)}'`);
+        clauses.push(`shopping_product.feed_label IN (${quotedLabels.join(', ')})`);
+      }
+      return clauses.length > 0 ? `\n        WHERE ${clauses.join('\n          AND ')}` : '';
+    }
+  };
 }
 
 /**

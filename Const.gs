@@ -31,6 +31,18 @@ const CONSTANTS = {
   // If null, '', or undefined, falls back to default account-level conversions.
   CONVERSION_ACTION_ID: null,
 
+  // Optional: Filter product performance and live prices to a single Merchant Center feed.
+  // Useful when an account has multiple feeds/countries with overlapping product IDs.
+  // Leave fields empty ('') or null to include all feeds.
+  // TARGET_COUNTRY (2-letter ISO code, e.g. 'US') + LANGUAGE_CODE (e.g. 'en') are recommended
+  // for Shopify/Google & YouTube app feeds where feed labels may change.
+  // FEED_LABEL (e.g. 'US') can be used alongside or as a fallback when multiple feeds share country/language.
+  FEED_FILTER: {
+    TARGET_COUNTRY: '', // e.g. 'US', 'GB', 'DE', or ''
+    LANGUAGE_CODE: '',  // e.g. 'en', 'de', or ''
+    FEED_LABEL: ''      // e.g. 'US' or ''
+  },
+
   // Optional regex replacement to clean or reformat product IDs written to the output sheet.
   // REPLACEMENT supports either a string or a JavaScript callback function. Because the script passes
   // these values directly into JavaScript's native String.prototype.replace(), you can transform ID
@@ -54,6 +66,7 @@ const CONSTANTS = {
     OVERVIEW_TAB_NAME: 'Overview', 
     TRENDS_TAB_NAME: 'Label Trends',
     ENABLE_TRENDS_LOG: true,        // When true, appends historical label distribution counts to TRENDS_TAB_NAME on each run
+    INCLUDE_PRODUCT_NAME: false,    // When true, adds a '_product' column (column B) with the product title from Google Ads
     LOGS_TAB_NAME: 'Logs', 
     LABEL_COLUMN: 'custom_label_3'
   },

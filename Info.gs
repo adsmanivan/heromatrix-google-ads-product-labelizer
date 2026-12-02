@@ -40,7 +40,7 @@
 
 const META = {
   name: "HeroMatrix: The Profit-First Product Labelizer",
-  version: "1.0.0",
+  version: "1.1.0",
   author: "Ivan",
   email: "info@awees.biz",
   scriptUrl: "https://www.awees.biz/scripts/heromatrix-labelizer/",

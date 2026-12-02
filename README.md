@@ -37,13 +37,14 @@ Google Ads data-driven attribution frequently assigns fractional conversions (su
 * **Spend-Limit Gate:** Products with tiny fractional assists below the minimum sales floor (default 0.50) are evaluated as non-sellers against spend caps, preventing distorted CPAs (e.g., $40 spend / 0.08 sales = $500 CPA).
 * **Stabilized Fractional CPA:** For sellers with 0.50 to 0.99 conversions, CPA is stabilized against a 1-sale baseline so promising products aren't penalized before reaching a full conversion.
 
-### 4. Conversion Lag Offset & Conversion Action Filtering
+### 4. Conversion Lag Offset, Conversion Action & Single-Feed Filtering
 * **Conversion Lag Offset:** Exclude the most recent days (e.g., last 7 days) from your lookback window so delayed conversions settle before products are graded.
 * **Conversion Action Filtering:** Optionally evaluate sales and revenue from a specific Google Ads Conversion Action ID (supporting both Primary and Secondary actions) while still accounting for total product ad spend.
+* **Single-Feed Filtering (`FEED_FILTER`):** For multi-country Merchant Center accounts with overlapping product IDs across feeds, isolate performance metrics and live `_price` lookups to a single feed using `TARGET_COUNTRY` + `LANGUAGE_CODE` and/or `FEED_LABEL`.
 
 ### 5. Automated Google Sheets Dashboard & Dry Run Mode
 HeroMatrix formats and organizes your output Google Sheet automatically:
-1. **Products:** Merchant Center supplemental feed tab with diagnostic metric columns prefixed by an underscore (`_`) so GMC safely ignores them.
+1. **Products:** Merchant Center supplemental feed tab with diagnostic metric columns prefixed by an underscore (`_`) so GMC safely ignores them—including an optional `_product` title column (`INCLUDE_PRODUCT_NAME`) for easier product identification.
 2. **Overview:** Executive summary of product count, sales, ad spend, and revenue share by tier, complete with a visual distribution chart.
 3. **Label Trends:** Historical log tracking how your catalog shifts across tiers over time.
 4. **Logs:** Timestamped execution audit trail.
